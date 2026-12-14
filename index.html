@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f3efe6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#191816" media="(prefers-color-scheme: dark)">
+<title>Receipt Roller</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='6' y='6' width='52' height='52' rx='11' fill='%23fff' stroke='%23000' stroke-width='5'/%3E%3Cg fill='%23000'%3E%3Ccircle cx='21' cy='21' r='5'/%3E%3Ccircle cx='43' cy='21' r='5'/%3E%3Ccircle cx='32' cy='32' r='5'/%3E%3Ccircle cx='21' cy='43' r='5'/%3E%3Ccircle cx='43' cy='43' r='5'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #f3efe6;
+    --ink: #1d1b18;
+    --muted: #6b655c;
+    --line: #ddd6c8;
+    --accent: #cf3f2c;
+    --accent-ink: #fff;
+    --printer: #2b2926;
+    --ok: #2f8a4c;
+    --warn: #b5541c;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191816;
+      --ink: #f1ece2;
+      --muted: #a39d92;
+      --line: #36332e;
+      --accent: #e0503b;
+      --printer: #0d0c0b;
+      --ok: #5cc27d;
+      --warn: #f08a4b;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 18px 0;
+  }
+  h1 { font-size: 17px; font-weight: 700; margin: 0; letter-spacing: .01em; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 4px 11px 4px 9px;
+    white-space: nowrap;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
+  .chip[data-state="on"] .dot { background: var(--ok); }
+  .chip[data-state="busy"] .dot { background: var(--warn); }
+
+  main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+    padding: 18px 18px 8px;
+  }
+
+  .notice {
+    max-width: 360px;
+    font-size: 14px;
+    color: var(--ink);
+    background: color-mix(in srgb, var(--warn) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+    border-radius: 12px;
+    padding: 10px 13px;
+    margin: 0;
+  }
+
+  /* The printer: a dark slot with the receipt hanging out of it. */
+  .printer { --paper-w: min(76vw, 320px); display: flex; flex-direction: column; align-items: center; }
+  .slot {
+    width: calc(var(--paper-w) + 28px);
+    height: 16px;
+    border-radius: 9px;
+    background: var(--printer);
+    box-shadow: inset 0 -5px 0 rgba(0,0,0,.45);
+    position: relative;
+    z-index: 1;
+  }
+  .feed {
+    overflow: hidden;
+    margin-top: -8px;
+    padding: 0 18px 26px;
+  }
+  .receipt {
+    width: var(--paper-w);
+    transform: translateY(calc((var(--p, 1) - 1) * 100%));
+    transition: transform 140ms linear;
+    filter: drop-shadow(0 8px 12px rgba(0,0,0,.16));
+  }
+  .paper {
+    --zig: 14px;
+    background: #fff;
+    padding: 12px 0 calc(var(--zig) / 2 + 6px);
+    -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / var(--zig) 100%;
+            mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / var(--zig) 100%;
+  }
+  .paper canvas { display: block; width: 100%; height: auto; }
+
+  .roll {
+    width: 108px;
+    height: 108px;
+    border-radius: 50%;
+    border: 0;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font: 800 26px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    letter-spacing: .02em;
+    box-shadow: 0 6px 0 color-mix(in srgb, var(--accent) 60%, #000), 0 12px 22px rgba(0,0,0,.18);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform 80ms ease, box-shadow 80ms ease, opacity 150ms ease;
+  }
+  .roll:active:not(:disabled) {
+    transform: translateY(5px);
+    box-shadow: 0 1px 0 color-mix(in srgb, var(--accent) 60%, #000), 0 5px 12px rgba(0,0,0,.18);
+  }
+  .roll:disabled { opacity: .55; cursor: default; font-size: 16px; }
+  .roll:focus-visible { outline: 3px solid var(--ink); outline-offset: 5px; }
+
+  .controls { display: flex; flex-direction: column; align-items: center; gap: 20px; }
+  .more-dice { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  .die-btn {
+    min-width: 62px;
+    height: 44px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 2px solid var(--accent);
+    background: transparent;
+    color: var(--accent);
+    font: 800 17px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    box-shadow: 0 3px 0 color-mix(in srgb, var(--accent) 45%, transparent);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform 80ms ease, box-shadow 80ms ease, opacity 150ms ease;
+  }
+  .die-btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 color-mix(in srgb, var(--accent) 45%, transparent); }
+  .die-btn:disabled { opacity: .45; cursor: default; }
+  .die-btn:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+
+  .status { min-height: 1.4em; margin: 0; font-size: 15px; color: var(--muted); text-align: center; max-width: 340px; }
+  .status.error { color: var(--warn); }
+
+  details {
+    margin: 0 auto;
+    width: min(100%, 420px);
+    padding: 0 18px 18px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  summary { cursor: pointer; text-align: center; padding: 8px; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: " ▾"; }
+  details[open] summary::after { content: " ▴"; }
+  .settings { display: grid; gap: 14px; padding: 8px 4px 0; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .seg label { position: relative; }
+  .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .seg span { display: block; padding: 6px 12px; color: var(--ink); }
+  .seg input:checked + span { background: var(--ink); color: var(--bg); }
+  .seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .btn {
+    font: inherit;
+    color: var(--ink);
+    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 7px 13px;
+    cursor: pointer;
+  }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .check { display: flex; gap: 9px; align-items: flex-start; color: var(--ink); }
+  .check input { margin-top: 3px; }
+  .help { margin: 0; font-size: 13px; line-height: 1.45; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .receipt, .roll { transition: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Receipt Roller</h1>
+  <span class="chip" id="chip" data-state="off"><span class="dot"></span><span id="chipText">No printer</span></span>
+</header>
+
+<main>
+  <p class="notice" id="notice" hidden></p>
+
+  <div class="printer" aria-hidden="true">
+    <div class="slot"></div>
+    <div class="feed">
+      <div class="receipt" id="receipt">
+        <div class="paper"><canvas id="canvas" width="576" height="420"></canvas></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button type="button" class="roll" id="rollBtn" data-sides="6">Roll</button>
+    <div class="more-dice" role="group" aria-label="Other dice">
+      <button type="button" class="die-btn" data-sides="20" aria-label="Roll a d20">d20</button>
+      <button type="button" class="die-btn" data-sides="12" aria-label="Roll a d12">d12</button>
+      <button type="button" class="die-btn" data-sides="10" aria-label="Roll a d10">d10</button>
+      <button type="button" class="die-btn" data-sides="4" aria-label="Roll a d4">d4</button>
+    </div>
+  </div>
+  <p class="status" id="status" role="status" aria-live="polite"></p>
+</main>
+
+<details id="settings">
+  <summary>Printer settings</summary>
+  <div class="settings">
+    <div class="row">
+      <span>Darkness</span>
+      <div class="seg" role="radiogroup" aria-label="Darkness">
+        <label><input type="radio" name="darkness" value="light"><span>Light</span></label>
+        <label><input type="radio" name="darkness" value="medium"><span>Medium</span></label>
+        <label><input type="radio" name="darkness" value="dark"><span>Dark</span></label>
+      </div>
+    </div>
+    <div class="row">
+      <button type="button" class="btn" id="testBtn">Test print</button>
+      <button type="button" class="btn" id="forgetBtn">Forget printer</button>
+    </div>
+    <label class="check"><input type="checkbox" id="showAll"><span>List every Bluetooth device when picking a printer (if the M02 Pro isn't listed)</span></label>
+    <p class="help">The printer talks to one app at a time, so close the Phomemo app first. On iPhone and iPad, open this page in the free Bluefy browser; Safari can't use Bluetooth. On Android, use Chrome.</p>
+  </div>
+</details>
+
+<script>
+'use strict';
+
+/* ───────── Page size and die ─────────
+   The Phomemo M02 Pro prints 576 dots per row at 300 dpi (48 mm wide). */
+const PRINT_WIDTH = 576;
+const PRINT_HEIGHT = 420;        // rows per roll, about 36 mm of paper
+const DIE_SIZE = 190;            // d6 edge in dots, about 16 mm (the other dice are sized to match)
+const OUTLINE_DOTS = 10;         // die outline thickness, about 0.85 mm
+const FACET_DOTS = 5;            // thinner lines for the edges between faces
+const MARGIN = 14;               // blank dots kept around the die
+const TILT = 35 * Math.PI / 180; // numbered dice tilt at most this much either way, so the number stays readable
+const FEED_LINES = 4;            // paper fed after each print so it clears the tear bar
+
+/* ───────── Printer protocol (Phomemo M02 family, ESC/POS raster) ─────────
+   From the open-source s04/phomemo (verified on a real M02 Pro),
+   vivier/phomemo-tools and dcromp/pocket-print projects.
+   BLE service FF00: write commands to FF02, replies arrive on FF03.
+   Job: ESC @ (reset), 1F 11 02 n (darkness), ESC a 1 (centre),
+        GS v 0 raster blocks of at most 255 rows, ESC d n (feed). */
+const uuid16 = n => `0000${n}-0000-1000-8000-00805f9b34fb`;
+const SERVICE = uuid16('ff00');
+const WRITE_CHAR = uuid16('ff02');
+const NOTIFY_CHAR = uuid16('ff03');
+const CHUNK = 128;               // bytes per Bluetooth write
+const CHUNK_DELAY_MS = 20;       // pause between writes so the printer keeps up
+const DARKNESS = { light: 0x01, medium: 0x03, dark: 0x04 };
+
+/* ───────── Fair randomness ───────── */
+function randomUint32() {
+  const a = new Uint32Array(1);
+  crypto.getRandomValues(a);
+  return a[0];
+}
+function randomInt(n) {                 // 0 … n-1 with no modulo bias
+  const limit = Math.floor(0x100000000 / n) * n;
+  let x;
+  do { x = randomUint32(); } while (x >= limit);
+  return x % n;
+}
+const randomFloat = () => randomUint32() / 0x100000000;
+
+/* A roll: which die, what it shows, how it's turned, and where it landed on the strip. */
+function rollDie(sides = 6) {
+  const die = DICE[sides];
+  const value = randomInt(sides) + 1;
+  const angle = die.tilt === 'any'
+    ? randomFloat() * Math.PI / 2                 // pips read fine at any angle; a square repeats every 90°
+    : (randomFloat() * 2 - 1) * die.tilt;
+  const b = rotatedBounds(die.outline, angle);
+  const pad = OUTLINE_DOTS / 2 + MARGIN;
+  return {
+    sides,
+    value,
+    angle,
+    cx: pad - b.minX + randomFloat() * (PRINT_WIDTH - 2 * pad - (b.maxX - b.minX)),
+    cy: pad - b.minY + randomFloat() * (PRINT_HEIGHT - 2 * pad - (b.maxY - b.minY)),
+  };
+}
+function rotatedBounds(points, angle) {          // same rotation the canvas applies
+  const c = Math.cos(angle), s = Math.sin(angle);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of points) {
+    const rx = x * c - y * s, ry = x * s + y * c;
+    minX = Math.min(minX, rx); maxX = Math.max(maxX, rx);
+    minY = Math.min(minY, ry); maxY = Math.max(maxY, ry);
+  }
+  return { minX, maxX, minY, maxY };
+}
+
+/* ───────── Dice shapes ─────────
+   Each die is drawn around (0, 0), in dots. `outline` is its silhouette, which keeps it on the paper.
+   The numbered dice are drawn as they look from above: the top face holds the number,
+   and the thinner lines are the edges of the faces around it. */
+const ring = (n, r, startDeg) => Array.from({ length: n }, (_, k) => {
+  const a = (startDeg + k * 360 / n) * Math.PI / 180;
+  return [r * Math.cos(a), r * Math.sin(a)];
+});
+const scaled = (points, s) => points.map(([x, y]) => [x * s, y * s]);
+
+const D6_CORNERS = scaled([[-1, -1], [1, -1], [1, 1], [-1, 1]], DIE_SIZE / 2);
+const D20_HEX = ring(6, 132, -90);     // icosahedron seen point-on: hexagon around a triangle
+const D20_TRI = ring(3, 74, -90);
+const D12_DEC = ring(10, 128, -90);    // dodecahedron: decagon around a pentagon
+const D12_PENT = ring(5, 78, -90);
+const D10_OUTLINE = scaled([[0, -1], [0.92, -0.12], [0.74, 0.42], [0, 0.86], [-0.74, 0.42], [-0.92, -0.12]], 136);
+const D10_KITE = scaled([[0, -1], [0.5, 0.12], [0, 0.5], [-0.5, 0.12]], 136);
+const D4_TRI = ring(3, 140, -90);
+
+const DICE = {
+  6:  { outline: D6_CORNERS,  tilt: 'any', draw: drawD6 },
+  20: { outline: D20_HEX,     tilt: TILT,  draw: drawD20 },
+  12: { outline: D12_DEC,     tilt: TILT,  draw: drawD12 },
+  10: { outline: D10_OUTLINE, tilt: TILT,  draw: drawD10 },
+  4:  { outline: D4_TRI,      tilt: TILT,  draw: drawD4 },
+};
+
+function polygonPath(ctx, points) {
+  ctx.beginPath();
+  points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+  ctx.closePath();
+}
+function fillShape(ctx, points) {
+  polygonPath(ctx, points);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+}
+function strokeOutline(ctx, points) {
+  polygonPath(ctx, points);
+  ctx.lineWidth = OUTLINE_DOTS;
+  ctx.stroke();
+}
+function strokeFacets(ctx, segments) {
+  ctx.beginPath();
+  for (const [[x1, y1], [x2, y2]] of segments) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
+  ctx.lineWidth = FACET_DOTS;
+  ctx.stroke();
+}
+function closedLoop(points) {
+  return points.map((p, i) => [p, points[(i + 1) % points.length]]);
+}
+
+/* The rolled number, centred on (x, y). 6 and 9 get an underline, like real dice. */
+function drawNumber(ctx, value, x, y, px, maxWidth) {
+  const text = String(value);
+  ctx.fillStyle = '#000';
+  ctx.font = `800 ${px}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  const m = ctx.measureText(text);
+  const width = Math.min(m.width, maxWidth);
+  const underline = value === 6 || value === 9;
+  const bar = Math.max(4, Math.round(px * 0.09));
+  const lift = underline ? (px * 0.12 + bar) / 2 : 0;
+  const baseline = y + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2 - lift;
+  ctx.fillText(text, x, baseline, maxWidth);
+  if (underline) ctx.fillRect(x - width * 0.45, baseline + px * 0.12, width * 0.9, bar);
+}
+
+function drawD20(ctx, value) {
+  const [h0, h1, h2, h3, h4, h5] = D20_HEX;
+  const [top, right, left] = D20_TRI;
+  fillShape(ctx, D20_HEX);
+  strokeFacets(ctx, [
+    ...closedLoop(D20_TRI),
+    [top, h5], [top, h0], [top, h1],
+    [right, h1], [right, h2], [right, h3],
+    [left, h3], [left, h4], [left, h5],
+  ]);
+  strokeOutline(ctx, D20_HEX);
+  drawNumber(ctx, value, 0, 10, 56, 68);
+}
+
+function drawD12(ctx, value) {
+  fillShape(ctx, D12_DEC);
+  strokeFacets(ctx, [...closedLoop(D12_PENT), ...D12_PENT.map((p, k) => [p, D12_DEC[2 * k]])]);
+  strokeOutline(ctx, D12_DEC);
+  drawNumber(ctx, value, 0, 2, 60, 92);
+}
+
+function drawD10(ctx, value) {
+  const [, , lowerRight, bottom, lowerLeft] = D10_OUTLINE;
+  const [, kiteRight, kiteBottom, kiteLeft] = D10_KITE;
+  fillShape(ctx, D10_OUTLINE);
+  strokeFacets(ctx, [...closedLoop(D10_KITE), [kiteRight, lowerRight], [kiteBottom, bottom], [kiteLeft, lowerLeft]]);
+  strokeOutline(ctx, D10_OUTLINE);
+  drawNumber(ctx, value, 0, 0, 60, 90);
+}
+
+function drawD4(ctx, value) {
+  fillShape(ctx, D4_TRI);
+  strokeOutline(ctx, D4_TRI);
+  drawNumber(ctx, value, 0, 14, 82, 110);
+}
+
+const PIPS = {
+  1: [[0, 0]],
+  2: [[-1, -1], [1, 1]],
+  3: [[-1, -1], [0, 0], [1, 1]],
+  4: [[-1, -1], [1, -1], [-1, 1], [1, 1]],
+  5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]],
+  6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]],
+};
+
+function roundedSquarePath(ctx, size, radius) {
+  const h = size / 2;
+  ctx.beginPath();
+  ctx.moveTo(-h + radius, -h);
+  ctx.arcTo(h, -h, h, h, radius);
+  ctx.arcTo(h, h, -h, h, radius);
+  ctx.arcTo(-h, h, -h, -h, radius);
+  ctx.arcTo(-h, -h, h, -h, radius);
+  ctx.closePath();
+}
+
+function drawD6(ctx, value) {
+  roundedSquarePath(ctx, DIE_SIZE, DIE_SIZE * 0.17);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  ctx.lineWidth = OUTLINE_DOTS;
+  ctx.stroke();
+  ctx.fillStyle = '#000';
+  const step = DIE_SIZE * 0.26;
+  const pip = DIE_SIZE * (value === 1 ? 0.115 : 0.085);   // a lone pip is drawn bigger, like real dice
+  for (const [x, y] of PIPS[value]) {
+    ctx.beginPath();
+    ctx.arc(x * step, y * step, pip, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawDieAt(ctx, sides, value, cx, cy, angle) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+  ctx.strokeStyle = '#000';
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  DICE[sides].draw(ctx, value);
+  ctx.restore();
+}
+
+function drawRoll(canvas, roll) {
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawDieAt(ctx, roll.sides, roll.value, roll.cx, roll.cy, roll.angle);
+}
+
+/* A calibration strip: a frame at the very edges of the 576-dot row, 5 mm ticks, and a sample die. */
+function drawTestPattern(canvas) {
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, w, 4);
+  ctx.fillRect(0, h - 4, w, 4);
+  ctx.fillRect(0, 0, 4, h);
+  ctx.fillRect(w - 4, 0, 4, h);
+  const dotsPer5mm = 300 / 25.4 * 5;
+  for (let i = 0; i * dotsPer5mm < w; i++) {
+    const x = Math.round(i * dotsPer5mm);
+    ctx.fillRect(x, 4, 3, i % 2 ? 16 : 30);
+  }
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 34px system-ui, sans-serif';
+  ctx.fillText('576 dots · 300 dpi', w / 2, 92);
+  ctx.font = '24px system-ui, sans-serif';
+  ctx.fillText('Frame touches both edges? Width is right.', w / 2, 132);
+  ctx.fillText('Ticks every 5 mm', w / 2, 166);
+  drawDieAt(ctx, 6, 5, w / 2, 295, 0);
+}
+
+/* ───────── Raster encoding ───────── */
+function canvasToBits(canvas) {               // 1 = black dot
+  const { width: w, height: h } = canvas;
+  const px = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+  const bits = new Uint8Array(w * h);
+  for (let i = 0; i < bits.length; i++) {
+    const p = i * 4;
+    const lum = 0.299 * px[p] + 0.587 * px[p + 1] + 0.114 * px[p + 2];
+    bits[i] = lum < 128 ? 1 : 0;
+  }
+  return bits;
+}
+
+function encodeJob(bits, width, height, darkness, feed) {
+  if (width % 8) throw new Error('width must be a multiple of 8');
+  const rowBytes = width / 8;
+  const out = [0x1b, 0x40, 0x1f, 0x11, 0x02, darkness, 0x1b, 0x61, 0x01];
+  for (let top = 0; top < height; top += 255) {
+    const rows = Math.min(255, height - top);
+    out.push(0x1d, 0x76, 0x30, 0x00, rowBytes & 0xff, rowBytes >> 8, rows & 0xff, rows >> 8);
+    for (let y = top; y < top + rows; y++) {
+      for (let xb = 0; xb < rowBytes; xb++) {
+        let b = 0;
+        const p = y * width + xb * 8;
+        for (let i = 0; i < 8; i++) if (bits[p + i]) b |= 0x80 >> i;
+        // This printer family treats a stray 0x0A as a line feed, even inside image data.
+        if (b === 0x0a) b = 0x14;
+        out.push(b);
+      }
+    }
+  }
+  out.push(0x1b, 0x64, feed);
+  return Uint8Array.from(out);
+}
+
+/* ───────── Bluetooth ───────── */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const hasBluetooth = !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
+
+const printer = {
+  device: null,
+  ch: null,
+  noResponse: true,
+  battery: null,
+  sawDoneSignal: false,
+  onDone: null,
+
+  get connected() { return !!(this.device && this.device.gatt.connected && this.ch); },
+
+  async pick(showAll) {
+    const options = showAll
+      ? { acceptAllDevices: true, optionalServices: [SERVICE] }
+      : { filters: [{ namePrefix: 'M02' }, { namePrefix: 'Phomemo' }, { services: [SERVICE] }], optionalServices: [SERVICE] };
+    this.device = await navigator.bluetooth.requestDevice(options);
+    this.device.addEventListener('gattserverdisconnected', () => {
+      this.ch = null;
+      ui.chip();
+    });
+  },
+
+  async connect() {
+    const server = await this.device.gatt.connect();
+    await sleep(150);
+    const service = await server.getPrimaryService(SERVICE);
+    this.ch = await service.getCharacteristic(WRITE_CHAR);
+    this.noResponse = !!this.ch.properties.writeWithoutResponse
+      && typeof this.ch.writeValueWithoutResponse === 'function';
+    try {
+      const notify = await service.getCharacteristic(NOTIFY_CHAR);
+      notify.addEventListener('characteristicvaluechanged', e => {
+        const v = e.target.value;
+        this.handleReply(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+      });
+      await notify.startNotifications();
+      await this.write(Uint8Array.of(0x1f, 0x11, 0x08));    // ask for the battery level
+    } catch (e) { /* replies are a bonus; printing works without them */ }
+  },
+
+  forget() {
+    try { if (this.device && this.device.gatt.connected) this.device.gatt.disconnect(); } catch (e) { }
+    this.device = null;
+    this.ch = null;
+    this.battery = null;
+  },
+
+  async write(chunk) {
+    if (this.noResponse) {
+      try { return await this.ch.writeValueWithoutResponse(chunk); }
+      catch (e) { this.noResponse = false; }
+    }
+    if (this.ch.writeValueWithResponse) return this.ch.writeValueWithResponse(chunk);
+    return this.ch.writeValue(chunk);
+  },
+
+  async send(bytes, onProgress) {
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      if (!this.connected) throw new Error('The printer disconnected partway through. Check it is on, then roll again.');
+      await this.write(bytes.subarray(i, Math.min(i + CHUNK, bytes.length)));
+      await sleep(CHUNK_DELAY_MS);
+      onProgress(Math.min(1, (i + CHUNK) / bytes.length));
+    }
+  },
+
+  /* Replies look like 1A <kind> <value>. Kinds verified on an M02 Pro by s04/phomemo. */
+  handleReply(data) {
+    for (let i = 0; i + 2 < data.length; i++) {
+      if (data[i] !== 0x1a) continue;
+      const kind = data[i + 1], value = data[i + 2];
+      if (kind === 0x0f && value === 0x0c) {            // finished printing
+        this.sawDoneSignal = true;
+        if (this.onDone) this.onDone();
+      } else if (kind === 0x04 && value <= 100) {
+        this.battery = value;
+        ui.chip();
+      } else if (kind === 0x06 && value === 0x88) {
+        ui.say('The printer is out of paper.', true);
+      } else if (kind === 0x05 && value === 0x99) {
+        ui.say('The printer lid is open.', true);
+      } else if (kind === 0x03 && value === 0xa9) {
+        ui.say('The printer is too hot. Give it a minute.', true);
+      }
+      i += 2;
+    }
+  },
+
+  /* Resolves when the printer says it finished, or after a timeout for firmware that never says. */
+  waitUntilDone(timeoutMs) {
+    return new Promise(resolve => {
+      const handler = () => finish(true);
+      const finish = ok => {
+        clearTimeout(timer);
+        if (this.onDone === handler) this.onDone = null;   // never clear a later job's handler
+        resolve(ok);
+      };
+      const timer = setTimeout(() => finish(false), timeoutMs);
+      this.onDone = handler;
+    });
+  },
+};
+
+/* ───────── Page ───────── */
+const $ = id => document.getElementById(id);
+const canvas = $('canvas');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+const store = {
+  get(key, fallback) { try { const v = localStorage.getItem('receiptRoller.' + key); return v === null ? fallback : JSON.parse(v); } catch (e) { return fallback; } },
+  set(key, value) { try { localStorage.setItem('receiptRoller.' + key, JSON.stringify(value)); } catch (e) { } },
+};
+const settings = {
+  darkness: store.get('darkness', 'dark'),
+  showAll: store.get('showAll', false),
+};
+
+const ui = {
+  activity: null,                           // 'Printing…' or 'Waking printer…' while that's happening
+  say(text, isError) {
+    $('status').textContent = text;
+    $('status').classList.toggle('error', !!isError);
+  },
+  chip() {
+    const chip = $('chip');
+    if (!hasBluetooth) {
+      chip.dataset.state = 'off';
+      $('chipText').textContent = 'Screen only';
+    } else if (ui.activity) {
+      chip.dataset.state = 'busy';
+      $('chipText').textContent = ui.activity;
+    } else if (printer.connected) {
+      chip.dataset.state = 'on';
+      const name = printer.device.name || 'Printer';
+      $('chipText').textContent = printer.battery == null ? name : `${name} · ${printer.battery}%`;
+    } else {
+      chip.dataset.state = 'off';
+      $('chipText').textContent = printer.device ? 'Printer asleep' : 'No printer';
+    }
+  },
+  busy(on, label) {
+    $('rollBtn').textContent = on ? (label || 'Printing…') : 'Roll';
+    for (const b of document.querySelectorAll('[data-sides], #testBtn, #forgetBtn')) b.disabled = on;
+  },
+  feed(progress) {                          // 0 = paper hidden in the slot, 1 = fully out
+    $('receipt').style.setProperty('--p', progress);
+  },
+};
+
+async function feedOutOnScreen() {
+  if (reducedMotion) { ui.feed(1); return; }
+  const steps = 8;
+  for (let i = 1; i <= steps; i++) {
+    ui.feed(i / steps);
+    await sleep(70);
+  }
+}
+
+/* Make sure there's a live connection, showing the chooser if needed.
+   Returns { ok } or { ok: false, why, error } explaining why this roll can't print. */
+async function ensureConnected() {
+  if (!hasBluetooth) return { ok: false, why: '' };
+  if (printer.connected) return { ok: true };
+  if (printer.device) {                     // picked before, but the printer went to sleep
+    try {
+      ui.activity = 'Waking printer…';
+      ui.chip();
+      await printer.connect();
+      return { ok: true };
+    } catch (e) {
+      printer.forget();
+      return { ok: false, error: true, why: "Couldn't reach the printer. Check it's on, then roll again to pick it." };
+    } finally { ui.activity = null; ui.chip(); }
+  }
+  try {
+    await printer.pick(settings.showAll);
+    await printer.connect();
+    return { ok: true };
+  } catch (e) {
+    printer.forget();
+    if (e && e.name === 'NotFoundError') return { ok: false, why: 'No printer was picked.' };
+    return { ok: false, error: true, why: `Couldn't connect: ${e && e.message ? e.message : e}` };
+  } finally { ui.chip(); }
+}
+
+async function printCanvas() {
+  const bits = canvasToBits(canvas);
+  const job = encodeJob(bits, canvas.width, canvas.height, DARKNESS[settings.darkness] || DARKNESS.dark, FEED_LINES);
+  ui.activity = 'Printing…';
+  ui.chip();
+  try {
+    const done = printer.waitUntilDone(printer.sawDoneSignal ? 15000 : 3000);
+    await printer.send(job, p => ui.feed(p));
+    await done;
+  } finally {
+    ui.activity = null;
+    printer.onDone = null;
+  }
+}
+
+function rollMessage(roll) {
+  const n = roll.value;
+  const article = n === 8 || n === 11 || n === 18 ? 'an' : 'a';
+  return roll.sides === 6 ? `Rolled ${article} ${n}` : `Rolled ${article} ${n} on the d${roll.sides}`;
+}
+
+let busy = false;
+async function run(kind, sides = 6) {
+  if (busy) return;
+  busy = true;
+  ui.busy(true, kind === 'test' ? 'Testing…' : 'Rolling…');
+  try {
+    if (navigator.vibrate) navigator.vibrate(25);
+    const link = await ensureConnected();
+    ui.feed(0);
+    let message;
+    if (kind === 'test') {
+      drawTestPattern(canvas);
+      message = 'Test strip';
+    } else {
+      const roll = rollDie(sides);
+      drawRoll(canvas, roll);
+      message = rollMessage(roll);
+    }
+    if (link.ok) {
+      ui.busy(true, 'Printing…');
+      await printCanvas();
+      ui.say(`${message}.`);
+    } else {
+      await feedOutOnScreen();
+      ui.say(hasBluetooth ? `${message}, on screen only. ${link.why}` : `${message}.`, link.error);
+    }
+  } catch (e) {
+    ui.feed(1);
+    ui.say(e && e.message ? e.message : String(e), true);
+  } finally {
+    busy = false;
+    ui.busy(false);
+    ui.chip();
+  }
+}
+
+/* ───────── Wire up ───────── */
+for (const button of document.querySelectorAll('[data-sides]')) {
+  button.addEventListener('click', () => run('roll', Number(button.dataset.sides)));
+}
+$('testBtn').addEventListener('click', () => run('test'));
+$('forgetBtn').addEventListener('click', () => {
+  printer.forget();
+  ui.chip();
+  ui.say('Printer forgotten. The next roll will ask which printer to use.');
+});
+for (const radio of document.querySelectorAll('input[name="darkness"]')) {
+  radio.checked = radio.value === settings.darkness;
+  radio.addEventListener('change', () => { settings.darkness = radio.value; store.set('darkness', radio.value); });
+}
+$('showAll').checked = settings.showAll;
+$('showAll').addEventListener('change', e => { settings.showAll = e.target.checked; store.set('showAll', settings.showAll); });
+
+if (!hasBluetooth) {
+  const n = $('notice');
+  n.hidden = false;
+  n.textContent = !window.isSecureContext
+    ? 'Bluetooth only works when this page is opened over https. Rolling still works here, on screen.'
+    : isIOS
+      ? "Safari can't talk to Bluetooth printers. Open this page in the free Bluefy app to print. Rolling still works here, on screen."
+      : "This browser can't talk to Bluetooth printers. Open this page in Chrome or Edge to print. Rolling still works here, on screen.";
+  $('testBtn').hidden = true;
+  $('forgetBtn').hidden = true;
+  $('showAll').closest('label').hidden = true;
+} else {
+  ui.say('Press Roll. The first time, pick your M02 Pro from the list.');
+}
+
+// Start with a die already on the paper so the page never looks empty.
+drawRoll(canvas, rollDie());
+ui.feed(1);
+ui.chip();
+
+// Hooks for checking the page from the browser console.
+window.ReceiptRoller = { rollDie, drawRoll, drawDieAt, drawTestPattern, canvasToBits, encodeJob, randomInt, DICE, PRINT_WIDTH, PRINT_HEIGHT };
+</script>
+</body>
+</html>
